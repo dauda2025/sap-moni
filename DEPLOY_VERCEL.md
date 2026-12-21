@@ -1,69 +1,40 @@
-# Deploy Sap Moni to Vercel (APK download page)
+# Deploy Sap Moni to Vercel
 
-Vercel hosts websites — it cannot install an APK for you, but it can host a
-page whose button downloads `SapMoni.apk` to your phone. The static site is
-in `landing/` (`index.html` + `SapMoni.apk`). Local git repo is initialized
-and committed (branch `master`); the signing key (`android/upload-keystore.jks`)
-and `android/key.properties` are gitignored and never pushed.
+The `landing/` folder is a static site:
 
-## 1. Create the GitHub repository (get the Repository URL)
+- `landing/index.html` — Sap Moni landing page
+- `landing/app/` — the compiled Flutter **web app** (served at `/app/`), so Sap Moni
+  runs on any phone browser without installation.
 
-1. Go to https://github.com/new
-2. Repository name: `sap-moni` — **do not** tick/README, .gitignore or license
-   (the repo must start completely empty, we already have history locally).
-3. Create repository. Its URL looks like:
-   `https://github.com/YOUR-USERNAME/sap-moni.git`  ← this is the
-   "Repository URL" Vercel asks for.
+The GitHub repo is `https://github.com/dauda2025/sap-moni` (branch `main`).
 
-## 2. Push Sap Moni to GitHub
+## Steps
 
-In PowerShell:
-
-```powershell
-cd C:\Users\PC\Downloads\icons\sap_moni
-git remote add origin https://github.com/YOUR-USERNAME/sap-moni.git
-git branch -M main
-git push -u origin main
-```
-
-The first push opens a GitHub sign-in (browser or credential prompt). The
-`landing/SapMoni.apk` (~55 MB) is included — GitHub allows files up to 100 MB.
-
-## 3. Import into Vercel
-
-1. https://vercel.com/new → **Import Git Repository** → paste/select
-   `YOUR-USERNAME/sap-moni`.
+1. https://vercel.com/new → **Import Git Repository** → `dauda2025/sap-moni`.
 2. Configure Project:
-   - **Root Directory:** `landing`
+   - **Root Directory:** `landing` (click "Edit" next to Root Directory)
    - **Framework Preset:** Other
-   - Build Command / Output Directory: leave defaults (none / detected).
+   - Build Command / Output Directory: leave empty (static files are served as-is).
 3. **Deploy**. You get a URL like `https://sap-moni.vercel.app`.
 
-## 4. Install on your phone
+Open that URL on your phone:
 
-1. Open the Vercel URL in your phone browser.
-2. Tap **Download Sap Moni for Android** → wait for `SapMoni.apk`.
-3. Open the download → **Install** (allow “install via this source” if prompted).
-4. Open Sap Moni → tap **Demo Publisher** to try it.
+- Tap **Open Sap Moni** → uses the app in the browser.
+- Browser menu → **Add to Home screen** for an app-like icon.
 
-## Alternative: deploy without GitHub (Vercel CLI)
+## Updating
 
-```powershell
-cd C:\Users\PC\Downloads\icons\sap_moni\landing
-npx vercel --prod
-```
+- Web app change: `flutter build web --release --base-href /app/`, copy
+  `build/web` to `landing/app` (delete `landing/app/canvaskit` first), commit, push.
+  Vercel redeploys automatically.
+- Landing page change: edit `landing/index.html`, commit, push.
 
-Sign in via the browser prompt it opens; no repository URL needed.
+## The Android APK
 
-## Updating the APK later
-
-Rebuild release, replace `landing/SapMoni.apk`, then:
-
-```powershell
-cd C:\Users\PC\Downloads\icons\sap_moni
-git add landing/SapMoni.apk
-git commit -m "Update Android APK"
-git push
-```
-
-Vercel redeploys automatically on push.
+`SapMoni.apk` (signed release) is built locally at
+`build\app\outputs\flutter-apk\app-release.apk` and is intentionally **not** in
+the repo (GitHub pushes of the 55 MB file time out on this connection; the
+keystore and `key.properties` are gitignored too). Install it on a phone via
+USB or by serving the folder from the PC, e.g. `npx serve` inside `landing/`
+after copying the APK there, then opening `http://<PC-IP>:3000/SapMoni.apk`
+on the phone (same Wi-Fi).
