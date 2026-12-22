@@ -474,9 +474,10 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
   Future<void> saveUser(UserProfile user) async {
     final String uid = await _authUid();
     final Map<String, dynamic> row = _profileToRow(user, uid);
-    final Map<String, dynamic> saved =
-        await _table('profiles').upsert(row, onConflict: 'auth_id').select().single();
-    _cachedUser = _profileFromRow(saved);
+    // claim_profile() resumes the existing account for this phone number
+    // instead of failing on the unique phone constraint.
+    final dynamic saved = await _client.rpc('claim_profile', params: <String, dynamic>{'profile': row});
+    _cachedUser = _profileFromRow((saved as Map<dynamic, dynamic>).cast<String, dynamic>());
     _cacheLoaded = true;
   }
 
