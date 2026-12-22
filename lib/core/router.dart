@@ -11,6 +11,7 @@ import '../presentation/screens/mission_detail_screen.dart';
 import '../presentation/screens/notifications_screen.dart';
 import '../presentation/screens/profile_screen.dart';
 import '../presentation/screens/referrals_screen.dart';
+import '../presentation/screens/review_screen.dart';
 import '../presentation/screens/shell_screen.dart';
 import '../presentation/screens/signup_screen.dart';
 import '../presentation/screens/submit_proof_screen.dart';
@@ -95,6 +96,7 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
       ),
       GoRoute(path: '/withdraw', builder: (BuildContext context, GoRouterState state) => const WithdrawScreen()),
       GoRoute(path: '/referrals', builder: (BuildContext context, GoRouterState state) => const ReferralsScreen()),
+      GoRoute(path: '/review', builder: (BuildContext context, GoRouterState state) => const ReviewScreen()),
       GoRoute(
         path: '/notifications',
         builder: (BuildContext context, GoRouterState state) => const NotificationsScreen(),

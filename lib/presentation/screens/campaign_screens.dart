@@ -88,6 +88,24 @@ class CampaignDetailScreen extends ConsumerWidget {
                     '${SapMoney.leones(current.budget - current.spent)} of ${SapMoney.leones(current.budget)} left • ${SapMoney.ratePerView(current.ratePerView)}',
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                   ),
+                  if (current.trackedLink.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        const Icon(Icons.link, size: 16, color: SapColors.primary),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            current.trackedLink,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                          ),
+                        ),
+                        Text('${current.linkClicks} clicks', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -162,6 +180,7 @@ class _CreateCampaignScreenState extends ConsumerState<CreateCampaignScreen> {
   final TextEditingController _budget = TextEditingController(text: '200');
   final TextEditingController _targetViews = TextEditingController(text: '10000');
   final TextEditingController _customEmoji = TextEditingController(text: '🎉');
+  final TextEditingController _trackedLink = TextEditingController();
 
   String _category = 'Food & Drink';
   int _durationHours = 24;
@@ -199,6 +218,7 @@ class _CreateCampaignScreenState extends ConsumerState<CreateCampaignScreen> {
     _budget.dispose();
     _targetViews.dispose();
     _customEmoji.dispose();
+    _trackedLink.dispose();
     super.dispose();
   }
 
@@ -237,6 +257,7 @@ class _CreateCampaignScreenState extends ConsumerState<CreateCampaignScreen> {
             budget: budget,
             targetViews: targetViews,
             durationHours: _durationHours,
+            trackedLink: _trackedLink.text,
           );
       if (!mounted) {
         return;
@@ -304,6 +325,16 @@ class _CreateCampaignScreenState extends ConsumerState<CreateCampaignScreen> {
                     prefixIcon: Icon(Icons.chat_bubble_outline),
                   ),
                   validator: (String? value) => (value == null || value.trim().length < 10) ? 'Caption needs at least 10 characters' : null,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _trackedLink,
+                  decoration: const InputDecoration(
+                    labelText: 'Tracked link (optional)',
+                    hintText: 'e.g. wa.me/23276123456 or your website',
+                    prefixIcon: Icon(Icons.link),
+                    helperText: 'Publishers can open it from the mission; clicks are counted in the app.',
+                  ),
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(

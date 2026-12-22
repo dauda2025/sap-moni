@@ -28,6 +28,9 @@ class InMemoryStore {
   /// Paid tasks.
   final List<PaidTask> taskList = <PaidTask>[];
 
+  /// Perceptual hashes of submitted proof screenshots (duplicate detection).
+  final List<String> proofHashList = <String>[];
+
   /// Clears everything.
   void reset() {
     user = null;
@@ -37,6 +40,7 @@ class InMemoryStore {
     notificationList.clear();
     referralList.clear();
     taskList.clear();
+    proofHashList.clear();
   }
 
   /// Seeds the default catalogue (campaigns + missions) available to any

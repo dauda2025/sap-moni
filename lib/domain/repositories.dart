@@ -77,4 +77,11 @@ abstract class SapMoniRepository {
 
   /// Replaces a task (matched by id). Completing a task records completion.
   Future<void> updateTask(PaidTask task);
+
+  /// Perceptual hashes of previously submitted proof screenshots, used to
+  /// detect re-used or reposted images.
+  Future<List<String>> proofHashes();
+
+  /// Records a submitted proof's perceptual hash.
+  Future<void> addProofHash(String hash);
 }

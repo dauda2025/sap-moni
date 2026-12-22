@@ -37,7 +37,13 @@ class MissionDetailScreen extends ConsumerWidget {
     }
     final Mission current = mission;
     final ({String label, Color color}) style = missionStatusStyle(current.status);
-    final StringBuffer potentialText = StringBuffer();
+    Campaign? campaign;
+    for (final Campaign candidate in state.campaigns) {
+      if (candidate.id == current.campaignId) {
+        campaign = candidate;
+      }
+    }
+    final Campaign? linkedCampaign = campaign;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Mission')),
@@ -83,14 +89,33 @@ class MissionDetailScreen extends ConsumerWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Expanded(child: Text(current.caption, style: const TextStyle(height: 1.45))),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(current.caption, style: const TextStyle(height: 1.45)),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE8F5E9),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '#${current.captionWithCode.split('#').last}  (mission code)',
+                            style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF064E2A)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.copy, size: 19),
-                    tooltip: 'Copy caption',
+                    tooltip: 'Copy caption with code',
                     onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: current.caption));
+                      await Clipboard.setData(ClipboardData(text: current.captionWithCode));
                       if (context.mounted) {
-                        showSapSnack(context, 'Caption copied');
+                        showSapSnack(context, 'Caption with mission code copied');
                       }
                     },
                   ),
@@ -105,6 +130,30 @@ class MissionDetailScreen extends ConsumerWidget {
           const _Instruction(step: '2', text: 'Post it to your WhatsApp Status with the caption. Keep it up for the full duration.'),
           const _Instruction(step: '3', text: 'Tap "I have posted" below so we start your timer.'),
           const _Instruction(step: '4', text: 'Before the timer ends, screenshot the views count and submit it here.'),
+          if (linkedCampaign != null && linkedCampaign.trackedLink.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.link, color: SapColors.primary),
+                title: Text(
+                  linkedCampaign.trackedLink,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text('${linkedCampaign.linkClicks} clicks tracked'),
+                trailing: const Icon(Icons.open_in_new, size: 18),
+                onTap: () async {
+                  await ref.read(appControllerProvider.notifier).trackLinkClick(linkedCampaign);
+                  final String raw = linkedCampaign.trackedLink;
+                  final Uri? uri = Uri.tryParse(raw.startsWith('http') ? raw : 'https://$raw');
+                  if (uri != null) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           if (current.status == MissionStatus.posted && current.proofDeadline != null) ...<Widget>[
             Card(
@@ -165,7 +214,7 @@ class MissionDetailScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
           ],
-          _BottomAction(mission: current, potentialText: potentialText.toString()),
+          _BottomAction(mission: current),
           const SizedBox(height: 12),
           Text(
             'Never post adverts that break WhatsApp rules. Sap Moni verifies every screenshot before paying.',
@@ -207,13 +256,12 @@ class _Instruction extends StatelessWidget {
 }
 
 class _BottomAction extends ConsumerWidget {
-  const _BottomAction({required this.mission, required this.potentialText});
+  const _BottomAction({required this.mission});
 
   final Mission mission;
-  final String potentialText;
 
   Future<void> _openWhatsApp(BuildContext context) async {
-    final Uri uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(mission.caption)}');
+    final Uri uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(mission.captionWithCode)}');
     final bool opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened && context.mounted) {
       showSapError(context, const FormatException('Could not open WhatsApp. Open it manually and post the advert picture.'));

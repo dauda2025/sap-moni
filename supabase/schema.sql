@@ -64,6 +64,8 @@ create table public.campaigns (
   accepted_publishers int not null default 0,
   verified_views int not null default 0,
   status text not null default 'running' check (status in ('running', 'paused', 'ended')),
+  tracked_link text not null default '',   -- optional advertiser landing link
+  link_clicks int not null default 0,      -- clicks counted in-app
   created_at timestamptz not null default now()
 );
 
@@ -84,9 +86,12 @@ create table public.missions (
   status text not null default 'available' check (status in
     ('available', 'accepted', 'posted', 'proofSubmitted', 'approved', 'rejected', 'expired')),
   posted_at timestamptz,
+  mission_code text,                       -- unique code the publisher must post
   proof_views int,
   proof_submitted_at timestamptz,
   proof_image_url text,                    -- storage path of the screenshot
+  proof_flags jsonb not null default '[]'::jsonb,  -- anti-fraud findings
+  risk_score int not null default 0,        -- >= 40 forces manual review
   earned_leones numeric(14, 2),
   rejection_reason text,
   created_at timestamptz not null default now()
@@ -149,6 +154,13 @@ create table public.task_completions (
   unique (user_id, task_id)
 );
 
+-- Perceptual hashes of submitted proof screenshots (duplicate detection)
+create table public.proof_hashes (
+  hash text primary key,
+  publisher_id uuid references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
 insert into public.paid_tasks (title, description, reward_leones) values
   ('Share your signup link', 'Post your Sap Moni referral link to your WhatsApp Status for 4 hours.', 1.50),
   ('Invite 3 friends', 'Invite 3 friends who join as publishers and earn your first referral commission.', 3.00),
@@ -182,6 +194,7 @@ alter table public.notifications enable row level security;
 alter table public.referrals enable row level security;
 alter table public.paid_tasks enable row level security;
 alter table public.task_completions enable row level security;
+alter table public.proof_hashes enable row level security;
 
 -- NOTE: also readable when auth_id is null (demo/system profiles) so that
 -- INSERT ... RETURNING of seeded catalogue rows passes the SELECT policy.
@@ -242,6 +255,13 @@ create policy "read own task completions" on public.task_completions
 create policy "insert own task completions" on public.task_completions
   for insert with check (user_id = public.caller_profile_id());
 
+-- MVP: hashes are comparable by any signed-in client; move to a
+-- SECURITY DEFINER function / Edge Function before production launch.
+create policy "read proof hashes" on public.proof_hashes
+  for select using (true);
+create policy "insert proof hashes" on public.proof_hashes
+  for insert with check (true);
+
 -- --------------------------------------------------------------- privileges
 -- Tables created via the SQL Editor get no API grants by default; without
 -- these PostgREST returns 42501 "permission denied for table ...".
@@ -257,6 +277,7 @@ grant select, insert, update, delete on
 to authenticated;
 grant select on public.paid_tasks to anon, authenticated;
 grant select, insert, update, delete on public.paid_tasks to authenticated;
+grant select, insert, update, delete on public.proof_hashes to authenticated;
 
 -- Storage buckets (create via Dashboard -> Storage if the insert below is
 -- not permitted): 'creatives' (public read) and 'proofs' (private;

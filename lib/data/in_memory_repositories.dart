@@ -140,6 +140,16 @@ class InMemorySapMoniRepository implements SapMoniRepository {
     }
   }
 
+  @override
+  Future<List<String>> proofHashes() async => List<String>.unmodifiable(store.proofHashList);
+
+  @override
+  Future<void> addProofHash(String hash) async {
+    if (hash.isNotEmpty && !store.proofHashList.contains(hash)) {
+      store.proofHashList.add(hash);
+    }
+  }
+
   /// Number of unread notifications in the store.
   int get unreadCount => store.notificationList.where((AppNotification n) => !n.isRead).length;
 }

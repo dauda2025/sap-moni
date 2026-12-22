@@ -8,7 +8,10 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/formatters.dart';
+import '../../core/image_hash.dart';
+import '../../core/ocr/ocr.dart';
 import '../../domain/entities.dart';
+import '../../domain/usecases.dart';
 import '../providers.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/countdown.dart';
@@ -32,6 +35,9 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
   final TextEditingController _viewsController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
   XFile? _proofImage;
+  String? _imageHash;
+  String? _ocrText;
+  bool _ocrBusy = false;
   bool _confirmPosted = false;
   bool _isSubmitting = false;
 
@@ -45,12 +51,37 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final XFile? file = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1200);
-      if (file != null && mounted) {
-        setState(() => _proofImage = file);
+      final XFile? file = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1600);
+      if (file == null || !mounted) {
+        return;
+      }
+      setState(() {
+        _proofImage = file;
+        _ocrText = null;
+        _imageHash = null;
+        _ocrBusy = true;
+      });
+      String? hash;
+      try {
+        final Uint8List bytes = await file.readAsBytes();
+        hash = perceptualHash(bytes);
+      } catch (_) {
+        hash = null;
+      }
+      String? text;
+      if (!kIsWeb && file.path.isNotEmpty) {
+        text = await ProofOcr.extractText(file.path);
+      }
+      if (mounted) {
+        setState(() {
+          _imageHash = hash;
+          _ocrText = text;
+          _ocrBusy = false;
+        });
       }
     } catch (_) {
       if (mounted) {
+        setState(() => _ocrBusy = false);
         showSapError(context, const FormatException('Could not open the camera/gallery. You can still submit with the views count.'));
       }
     }
@@ -86,29 +117,42 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
     }
 
     setState(() => _isSubmitting = true);
-    // Simulated verification delay (real app: server-side OCR/human review).
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted) {
-      return;
-    }
     try {
-      final double earnings = await ref.read(appControllerProvider.notifier).submitProof(
+      final ProofOutcome outcome = await ref.read(appControllerProvider.notifier).submitProof(
             missionId: mission.id,
             views: views,
             proofImagePath: _proofImage?.path,
+            ocrText: _ocrText,
+            imageHash: _imageHash,
           );
       if (!mounted) {
         return;
       }
+      final bool approved = outcome.isApproved;
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (BuildContext dialogContext) => AlertDialog(
-          icon: const Text('✅', style: TextStyle(fontSize: 40)),
-          title: const Text('Proof verified!'),
-          content: Text(
-            '${SapMoney.leones(earnings)} has been added to your wallet for $views verified views. '
-            'Withdraw it anytime via Orange Money or AfriMoney.',
+          icon: Text(approved ? '✅' : '🕵️', style: const TextStyle(fontSize: 40)),
+          title: Text(approved ? 'Proof verified!' : 'Proof under review'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                approved
+                    ? '${SapMoney.leones(outcome.earnings)} has been added to your wallet for $views verified views. Withdraw it anytime via Orange Money or AfriMoney.'
+                    : 'Your screenshot passed the automatic checks we could run, but a few things need a human look before payment. You will hear back within 24 hours.',
+              ),
+              if (outcome.flags.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                for (final String flag in outcome.flags)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text('• $flag', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+                  ),
+              ],
+            ],
           ),
           actions: <Widget>[
             FilledButton(
@@ -150,6 +194,14 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
     final Mission current = mission;
     final int? views = _views;
     final double expected = views != null && views > 0 ? current.earningsForViews(views) : 0;
+    final String code = current.effectiveCode;
+    bool? codeFound;
+    bool? viewsFound;
+    if (_ocrText != null) {
+      final String normalised = _ocrText!.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+      codeFound = normalised.contains(code.replaceAll('-', '').substring(3));
+      viewsFound = views != null && normalised.contains('$views');
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Submit proof')),
@@ -170,6 +222,50 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
             ),
             const SizedBox(height: 14),
           ],
+          Card(
+            color: const Color(0xFFE8F5E9),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Icon(Icons.verified_user_outlined, size: 18, color: Color(0xFF064E2A)),
+                      const SizedBox(width: 6),
+                      const Text('Verification checks', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Your screenshot must show the mission code $code and the views count.',
+                    style: TextStyle(color: Colors.grey.shade800, height: 1.4),
+                  ),
+                  if (_proofImage != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    if (_ocrBusy)
+                      const Text('Reading screenshot…', style: TextStyle(fontWeight: FontWeight.w600))
+                    else ...<Widget>[
+                      _CheckLine(
+                        ok: codeFound,
+                        label: codeFound == null
+                            ? 'Mission code check (OCR unavailable on this device)'
+                            : (codeFound ? 'Mission code $code found' : 'Mission code $code NOT found'),
+                      ),
+                      _CheckLine(
+                        ok: viewsFound,
+                        label: viewsFound == null
+                            ? 'Views count check (OCR unavailable on this device)'
+                            : (viewsFound ? 'Views count found' : 'Views count NOT found in the screenshot'),
+                      ),
+                      _CheckLine(ok: _imageHash != null, label: 'Screenshot fingerprint computed (duplicate check)'),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           const Text('1. How many views did your status get?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           const SizedBox(height: 8),
           TextFormField(
@@ -295,6 +391,34 @@ class _SubmitProofScreenState extends ConsumerState<SubmitProofScreen> {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+}
+
+class _CheckLine extends StatelessWidget {
+  const _CheckLine({required this.ok, required this.label});
+
+  final bool? ok;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final IconData icon = ok == null
+        ? Icons.help_outline
+        : (ok! ? Icons.check_circle_outline : Icons.cancel_outlined);
+    final Color color = ok == null
+        ? Colors.blueGrey
+        : (ok! ? const Color(0xFF0B7A3E) : const Color(0xFFC62828));
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 6),
+          Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: color, height: 1.35))),
         ],
       ),
     );

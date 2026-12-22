@@ -75,6 +75,23 @@ class AppState {
   /// Total verified views across this user's missions.
   int get totalVerifiedViews =>
       missions.fold<int>(0, (int sum, Mission m) => sum + (m.proofViews ?? 0));
+
+  /// Proofs waiting for a manual review decision.
+  List<Mission> get pendingReviews =>
+      missions.where((Mission m) => m.status == MissionStatus.proofSubmitted).toList();
+
+  /// Publisher trust score 0..1 from approved vs decided proofs (0.8 by
+  /// default for a new account).
+  double get trustScore {
+    final List<Mission> decided = missions
+        .where((Mission m) => m.status == MissionStatus.approved || m.status == MissionStatus.rejected)
+        .toList();
+    if (decided.isEmpty) {
+      return 0.8;
+    }
+    final int approved = decided.where((Mission m) => m.status == MissionStatus.approved).length;
+    return approved / decided.length;
+  }
 }
 
 /// Bumped whenever auth state changes so GoRouter can re-evaluate redirects.
@@ -180,19 +197,35 @@ class AppController extends Notifier<AppState> {
     await _refresh();
   }
 
-  /// Submits proof and returns verified earnings.
-  Future<double> submitProof({
+  /// Submits proof through the anti-fraud pipeline.
+  Future<ProofOutcome> submitProof({
     required String missionId,
     required int views,
     String? proofImagePath,
+    String? ocrText,
+    String? imageHash,
   }) async {
-    final double earnings = await _usecases.submitProof(
+    final ProofOutcome outcome = await _usecases.submitProof(
       missionId: missionId,
       views: views,
       proofImagePath: proofImagePath,
+      ocrText: ocrText,
+      imageHash: imageHash,
     );
     await _refresh();
-    return earnings;
+    return outcome;
+  }
+
+  /// Approves or rejects a proof waiting in review.
+  Future<void> reviewProof({required String missionId, required bool approve, String? reason}) async {
+    await _usecases.reviewProof(missionId: missionId, approve: approve, reason: reason);
+    await _refresh();
+  }
+
+  /// Counts a click on a campaign's tracked link.
+  Future<void> trackLinkClick(Campaign campaign) async {
+    await _usecases.trackLinkClick(campaign);
+    await _refresh();
   }
 
   /// Withdraws to mobile money.
@@ -216,6 +249,7 @@ class AppController extends Notifier<AppState> {
     required double budget,
     required int targetViews,
     required int durationHours,
+    String trackedLink = '',
   }) async {
     final Campaign campaign = await _usecases.createCampaign(
       businessName: businessName,
@@ -227,6 +261,7 @@ class AppController extends Notifier<AppState> {
       budget: budget,
       targetViews: targetViews,
       durationHours: durationHours,
+      trackedLink: trackedLink,
     );
     await _refresh();
     return campaign;

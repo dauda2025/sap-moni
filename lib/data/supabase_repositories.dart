@@ -161,6 +161,8 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
       verifiedViews: _toInt(row['verified_views']),
       status: _campaignStatusOf(row['status']),
       createdAt: _toDate(row['created_at']),
+      trackedLink: row['tracked_link'] as String? ?? '',
+      linkClicks: _toInt(row['link_clicks']),
     );
   }
 
@@ -182,6 +184,8 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
       'verified_views': campaign.verifiedViews,
       'status': campaign.status.name,
       'created_at': campaign.createdAt.toIso8601String(),
+      'tracked_link': campaign.trackedLink,
+      'link_clicks': campaign.linkClicks,
     };
   }
 
@@ -198,6 +202,11 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
       ratePerView: _toDouble(row['rate_per_view']),
       durationHours: _toInt(row['duration_hours']),
       status: _missionStatusOf(row['status']),
+      missionCode: row['mission_code'] as String? ?? '',
+      publisherId: row['publisher_id'] as String?,
+      proofFlags: (row['proof_flags'] as List<dynamic>?)?.map((dynamic flag) => '$flag').toList() ??
+          const <String>[],
+      riskScore: _toInt(row['risk_score']),
       postedAt: row['posted_at'] == null ? null : _toDate(row['posted_at']),
       proofViews: row['proof_views'] == null ? null : _toInt(row['proof_views']),
       proofSubmittedAt: row['proof_submitted_at'] == null ? null : _toDate(row['proof_submitted_at']),
@@ -220,6 +229,9 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
       'rate_per_view': mission.ratePerView,
       'duration_hours': mission.durationHours,
       'status': mission.status.name,
+      'mission_code': mission.effectiveCode,
+      'proof_flags': mission.proofFlags,
+      'risk_score': mission.riskScore,
       'posted_at': mission.postedAt?.toIso8601String(),
       'proof_views': mission.proofViews,
       'proof_submitted_at': mission.proofSubmittedAt?.toIso8601String(),
@@ -746,6 +758,30 @@ class SupabaseSapMoniRepository implements SapMoniRepository {
         isCompleted: completedIds.contains(row['id']),
       );
     }).toList();
+  }
+
+  @override
+  Future<List<String>> proofHashes() async {
+    final List<dynamic> rows = await _table('proof_hashes').select('hash');
+    return rows.map((dynamic row) => (row as Map<String, dynamic>)['hash'] as String).toList();
+  }
+
+  @override
+  Future<void> addProofHash(String hash) async {
+    if (hash.isEmpty) {
+      return;
+    }
+    String? publisherId;
+    try {
+      publisherId = await _ownProfileId();
+    } catch (_) {
+      publisherId = null;
+    }
+    await _table('proof_hashes').upsert(
+      <String, dynamic>{'hash': hash, 'publisher_id': publisherId},
+      onConflict: 'hash',
+      ignoreDuplicates: true,
+    );
   }
 
   @override

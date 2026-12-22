@@ -1,4 +1,5 @@
 import '../core/formatters.dart';
+import '../core/image_hash.dart';
 import 'entities.dart';
 import 'repositories.dart';
 
@@ -13,6 +14,41 @@ const double kWelcomeBonusLeones = 2;
 
 /// Launch credit for new advertisers so they can trial a campaign.
 const double kAdvertiserLaunchCreditLeones = 100;
+
+/// Result of a proof submission after anti-fraud checks.
+class ProofOutcome {
+  /// Creates a proof outcome.
+  const ProofOutcome({
+    required this.status,
+    required this.earnings,
+    required this.flags,
+    required this.riskScore,
+  });
+
+  /// Final mission status (approved or proofSubmitted for review).
+  final MissionStatus status;
+
+  /// Earnings credited now (0 when the proof went to review).
+  final double earnings;
+
+  /// Anti-fraud findings.
+  final List<String> flags;
+
+  /// Risk score 0..100.
+  final int riskScore;
+
+  /// Whether the proof was auto-approved and paid.
+  bool get isApproved => status == MissionStatus.approved;
+
+  /// Whether the proof was sent to manual review.
+  bool get isUnderReview => status == MissionStatus.proofSubmitted;
+}
+
+/// Risk threshold above which a proof is not auto-paid.
+const int kReviewRiskThreshold = 40;
+
+/// Maximum proofs accepted per publisher per hour.
+const int kMaxProofsPerHour = 3;
 
 /// Business rules shared by the presentation layer.
 class SapMoniUseCases {
@@ -106,7 +142,10 @@ class SapMoniUseCases {
     if (mission.status != MissionStatus.available) {
       throw const FormatException('You have already responded to this mission.');
     }
-    final Mission updated = mission.copyWith(status: MissionStatus.accepted);
+    final Mission updated = mission.copyWith(
+      status: MissionStatus.accepted,
+      publisherId: repository.currentUser?.id,
+    );
     await repository.updateMission(updated);
     final Campaign? campaign = await repository.campaignById(mission.campaignId);
     if (campaign != null) {
@@ -138,11 +177,17 @@ class SapMoniUseCases {
 
   /// Submits proof of views and runs (mock) verification.
   ///
-  /// Returns the verified earnings credited to the wallet.
-  Future<double> submitProof({
+  /// Runs the anti-fraud checks: mission-code match and views count against
+  /// the OCR text of the screenshot, duplicate detection via perceptual hash,
+  /// plausibility against the registered audience, and hourly rate limits.
+  /// Low-risk proofs are auto-paid; risk >= [kReviewRiskThreshold] goes to
+  /// manual review (status [MissionStatus.proofSubmitted]).
+  Future<ProofOutcome> submitProof({
     required String missionId,
     required int views,
     String? proofImagePath,
+    String? ocrText,
+    String? imageHash,
     DateTime? now,
   }) async {
     final DateTime moment = now ?? DateTime.now();
@@ -162,7 +207,55 @@ class SapMoniUseCases {
       throw const FormatException('The 24-hour proof window has closed for this mission.');
     }
 
-    final double earnings = mission.earningsForViews(views);
+    // ------------------------------------------------------ anti-fraud checks
+    final List<String> flags = <String>[];
+    int risk = 0;
+    final String code = mission.effectiveCode;
+
+    if (ocrText == null) {
+      flags.add('Screenshot text could not be read on this device');
+    } else {
+      final String normalised = ocrText.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+      final String codeKey = code.replaceAll('-', '').toUpperCase();
+      if (!normalised.contains(codeKey.substring(3))) {
+        flags.add('Mission code $code not found in the screenshot');
+        risk += 40;
+      }
+      if (!normalised.contains(views.toString())) {
+        flags.add('Views count $views not found in the screenshot');
+        risk += 25;
+      }
+    }
+
+    if (imageHash == null || imageHash.isEmpty) {
+      flags.add('No screenshot attached');
+      risk += 20;
+    } else {
+      final List<String> knownHashes = await repository.proofHashes();
+      final bool duplicate = knownHashes.any((String known) => hammingDistance(known, imageHash) <= 5);
+      if (duplicate) {
+        flags.add('Screenshot matches an earlier submission (re-used image)');
+        risk += 50;
+      }
+      await repository.addProofHash(imageHash);
+    }
+
+    final int audience = repository.currentUser?.audienceViews ?? 0;
+    final int plausibleCeiling = audience * 3 > 1000 ? audience * 3 : 1000;
+    if (views > plausibleCeiling) {
+      flags.add('Views look too high for your registered audience ($audience typical)');
+      risk += 25;
+    }
+
+    final int recentProofs = (await repository.missions())
+        .where((Mission m) => m.proofSubmittedAt != null && moment.difference(m.proofSubmittedAt!).inHours < 1)
+        .length;
+    if (recentProofs >= kMaxProofsPerHour) {
+      flags.add('Too many submissions in the last hour');
+      risk += 30;
+    }
+
+    // --------------------------------------------------- hard minimums / reject
     if (views < kMinVerifiedViews) {
       await repository.updateMission(
         mission.copyWith(
@@ -170,6 +263,8 @@ class SapMoniUseCases {
           proofViews: views,
           proofSubmittedAt: moment,
           proofImagePath: proofImagePath,
+          proofFlags: flags,
+          riskScore: risk,
           rejectionReason: 'Proof shows fewer than $kMinVerifiedViews views. Post again from a busier status.',
         ),
       );
@@ -184,26 +279,81 @@ class SapMoniUseCases {
       throw const FormatException('Verification failed: fewer than 10 views in the proof.');
     }
 
+    final double earnings = mission.earningsForViews(views);
+
+    // ------------------------------------------------------------- review path
+    if (risk >= kReviewRiskThreshold) {
+      await repository.updateMission(
+        mission.copyWith(
+          status: MissionStatus.proofSubmitted,
+          proofViews: views,
+          proofSubmittedAt: moment,
+          proofImagePath: proofImagePath,
+          proofFlags: flags,
+          riskScore: risk,
+        ),
+      );
+      await repository.addNotification(
+        AppNotification(
+          id: 'n-${DateTime.now().microsecondsSinceEpoch}',
+          title: 'Proof under review',
+          body: '"${mission.title}" needs a quick manual check before ${SapMoney.leones(earnings)} is paid. '
+              'You will hear back within 24 hours.',
+          date: moment,
+        ),
+      );
+      return ProofOutcome(
+        status: MissionStatus.proofSubmitted,
+        earnings: 0,
+        flags: flags,
+        riskScore: risk,
+      );
+    }
+
+    // ------------------------------------------------------- auto-approve path
+    await _creditApprovedMission(mission, views, earnings, moment, flags, risk);
+    return ProofOutcome(
+      status: MissionStatus.approved,
+      earnings: earnings,
+      flags: flags,
+      riskScore: risk,
+    );
+  }
+
+  Future<void> _creditApprovedMission(
+    Mission mission,
+    int views,
+    double earnings,
+    DateTime moment,
+    List<String> flags,
+    int risk, {
+    String? reviewNote,
+  }) async {
     await repository.updateMission(
       mission.copyWith(
         status: MissionStatus.approved,
         proofViews: views,
         proofSubmittedAt: moment,
-        proofImagePath: proofImagePath,
+        proofFlags: flags,
+        riskScore: risk,
         earnedAmount: earnings,
+        rejectionReason: reviewNote,
       ),
     );
-    await repository.adjustBalance(earnings);
-    await repository.addTransaction(
-      WalletTransaction(
-        id: 'tx-earn-${DateTime.now().microsecondsSinceEpoch}',
-        type: TransactionType.missionEarning,
-        title: mission.businessName,
-        subtitle: '$views verified views • ${mission.title}',
-        amount: earnings,
-        date: moment,
-      ),
-    );
+    final UserProfile? user = repository.currentUser;
+    if (user != null && (mission.publisherId == null || mission.publisherId == user.id)) {
+      await repository.adjustBalance(earnings);
+      await repository.addTransaction(
+        WalletTransaction(
+          id: 'tx-earn-${DateTime.now().microsecondsSinceEpoch}',
+          type: TransactionType.missionEarning,
+          title: mission.businessName,
+          subtitle: '$views verified views • ${mission.title}',
+          amount: earnings,
+          date: moment,
+        ),
+      );
+    }
     final Campaign? campaign = await repository.campaignById(mission.campaignId);
     if (campaign != null) {
       await repository.updateCampaign(
@@ -221,7 +371,55 @@ class SapMoniUseCases {
         date: moment,
       ),
     );
-    return earnings;
+  }
+
+  /// Manual review decision for a proof in [MissionStatus.proofSubmitted].
+  ///
+  /// Approving pays the publisher (when reviewing your own submission in this
+  /// MVP; cross-user payouts must run server-side in production) and rejecting
+  /// records the reviewer's reason.
+  Future<void> reviewProof({
+    required String missionId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final Mission? mission = await repository.missionById(missionId);
+    if (mission == null || mission.status != MissionStatus.proofSubmitted) {
+      throw const FormatException('There is no pending proof for this mission.');
+    }
+    final int views = mission.proofViews ?? 0;
+    final DateTime moment = DateTime.now();
+    if (approve) {
+      await _creditApprovedMission(
+        mission,
+        views,
+        mission.earningsForViews(views),
+        moment,
+        mission.proofFlags,
+        mission.riskScore,
+        reviewNote: reason,
+      );
+    } else {
+      await repository.updateMission(
+        mission.copyWith(
+          status: MissionStatus.rejected,
+          rejectionReason: reason ?? 'Proof rejected during manual review.',
+        ),
+      );
+      await repository.addNotification(
+        AppNotification(
+          id: 'n-${DateTime.now().microsecondsSinceEpoch}',
+          title: 'Proof rejected',
+          body: '"${mission.title}": ${reason ?? 'the screenshot could not be verified'}. You can try again with a clear screenshot.',
+          date: moment,
+        ),
+      );
+    }
+  }
+
+  /// Counts a click on an advertiser's tracked link.
+  Future<void> trackLinkClick(Campaign campaign) async {
+    await repository.updateCampaign(campaign.copyWith(linkClicks: campaign.linkClicks + 1));
   }
 
   /// Withdraws [amount] to the user's mobile-money wallet.
@@ -276,6 +474,7 @@ class SapMoniUseCases {
     required double budget,
     required int targetViews,
     required int durationHours,
+    String trackedLink = '',
   }) async {
     final UserProfile? user = repository.currentUser;
     if (user == null || user.role != UserRole.advertiser) {
@@ -309,6 +508,7 @@ class SapMoniUseCases {
       durationHours: durationHours,
       targetPublishers: targetPublishers,
       createdAt: DateTime.now(),
+      trackedLink: trackedLink.trim(),
     );
     await repository.adjustBalance(-budget);
     await repository.addTransaction(

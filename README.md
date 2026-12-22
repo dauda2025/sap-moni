@@ -38,6 +38,25 @@ Le 2 welcome bonus, advertisers a Le 100 launch credit).
 - **Guardrails:** Sierra Leone phone validation (+232), proof window enforcement (24h deadline),
   minimum 10 verified views, minimum Le 5 withdrawal, balance/campaign budget checks.
 
+## Trust & security (anti-fraud pipeline)
+
+Every proof submission is scored before payment (`lib/domain/usecases.dart`):
+
+| Check | What it catches | Risk |
+|---|---|---|
+| Mission code in OCR text | Re-used / someone else's screenshot | +40 |
+| Views count in OCR text | Claimed views ≠ screenshot | +25 |
+| Perceptual-hash duplicate (hamming ≤ 5) | Reposted image | +50 |
+| Views > 3× registered audience (min 1,000) | Impossible reach | +25 |
+| ≥ 3 proofs submitted in the last hour | Farming | +30 |
+| No screenshot attached | Empty proof | +20 |
+
+Risk ≥ 40 → the proof goes to **manual review** (`proofSubmitted`) instead of being paid; low-risk proofs auto-pay. Reviewers approve/reject from the Proof review queue (Profile tab) and the publisher is notified either way. Publishers also get a trust score (approved / decided proofs) shown on their profile, and advertisers can attach a **tracked link** whose clicks are counted in-app for reconciliation with claimed views.
+
+OCR runs with Google ML Kit on Android/iOS (`lib/core/ocr/`); on web/desktop it degrades to manual confirmation and the proof is compared on the remaining signals. The perceptual hash is computed with the pure-Dart `image` package (`lib/core/image_hash.dart`).
+
+To apply the new database columns on your live project, run `supabase/migration_trust.sql` once in the SQL Editor (fresh projects get it from `schema.sql`).
+
 ## Architecture
 
 ```

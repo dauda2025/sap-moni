@@ -96,6 +96,22 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              const Text('Publisher trust score', style: TextStyle(fontWeight: FontWeight.w700)),
+              const Spacer(),
+              Text('${(state.trustScore * 100).toStringAsFixed(0)}%', style: const TextStyle(fontWeight: FontWeight.w800)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          LinearProgressIndicator(
+            value: state.trustScore,
+            backgroundColor: const Color(0xFFE3ECE6),
+            color: SapColors.primary,
+            minHeight: 7,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: () => _showAudienceEditor(context, ref, user),
             icon: const Icon(Icons.edit_outlined, size: 18),
@@ -152,6 +168,17 @@ class ProfileScreen extends ConsumerWidget {
             trailing: const Icon(Icons.arrow_forward_ios, size: 16),
             onTap: () => context.push('/referrals'),
           ),
+        ListTile(
+          leading: const Icon(Icons.fact_check_outlined, color: SapColors.primary),
+          title: const Text('Proof review queue'),
+          subtitle: Text(
+            state.pendingReviews.isEmpty
+                ? 'Nothing waiting for review'
+                : '${state.pendingReviews.length} proof${state.pendingReviews.length == 1 ? '' : 's'} to check',
+          ),
+          trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+          onTap: () => context.push('/review'),
+        ),
         ListTile(
           leading: const Icon(Icons.notifications_outlined, color: SapColors.primary),
           title: const Text('Notifications'),

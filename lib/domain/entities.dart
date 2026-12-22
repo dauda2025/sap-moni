@@ -176,6 +176,8 @@ class Campaign {
     this.acceptedPublishers = 0,
     this.verifiedViews = 0,
     this.status = CampaignStatus.running,
+    this.trackedLink = '',
+    this.linkClicks = 0,
   });
 
   /// Unique identifier.
@@ -229,6 +231,12 @@ class Campaign {
   /// Creation date.
   final DateTime createdAt;
 
+  /// Optional advertiser landing/short link embedded in captions.
+  final String trackedLink;
+
+  /// Clicks counted on [trackedLink] from inside the app.
+  final int linkClicks;
+
   /// Fraction of budget spent, 0..1.
   double get spendProgress => budget <= 0 ? 0 : (spent / budget).clamp(0, 1);
 
@@ -241,6 +249,7 @@ class Campaign {
     int? acceptedPublishers,
     int? verifiedViews,
     CampaignStatus? status,
+    int? linkClicks,
   }) {
     return Campaign(
       id: id,
@@ -260,6 +269,8 @@ class Campaign {
       acceptedPublishers: acceptedPublishers ?? this.acceptedPublishers,
       verifiedViews: verifiedViews ?? this.verifiedViews,
       status: status ?? this.status,
+      trackedLink: trackedLink,
+      linkClicks: linkClicks ?? this.linkClicks,
     );
   }
 }
@@ -279,12 +290,16 @@ class Mission {
     required this.ratePerView,
     required this.durationHours,
     required this.status,
+    this.missionCode = '',
+    this.publisherId,
     this.postedAt,
     this.proofViews,
     this.proofSubmittedAt,
     this.proofImagePath,
     this.earnedAmount,
     this.rejectionReason,
+    this.proofFlags = const <String>[],
+    this.riskScore = 0,
   });
 
   /// Unique identifier.
@@ -319,6 +334,44 @@ class Mission {
 
   /// Current lifecycle status.
   final MissionStatus status;
+
+  /// Unique short code (e.g. `SAP-7F3K2`) the publisher must include when
+  /// posting, and which must appear in the proof screenshot.
+  final String missionCode;
+
+  /// Profile id of the publisher who claimed the mission, if any.
+  final String? publisherId;
+
+  /// Anti-fraud findings recorded at proof submission.
+  final List<String> proofFlags;
+
+  /// Risk score 0..100 computed at proof submission; >= 40 goes to review.
+  final int riskScore;
+
+  /// Deterministic short mission code (e.g. `SAP-7F3K2`) from a mission id.
+  /// Confusable characters (0/O, 1/I) are excluded.
+  static String codeFor(String missionId) {
+    const String alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    int hash = 7;
+    for (final int unit in missionId.codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    final StringBuffer buffer = StringBuffer('SAP-');
+    for (int i = 0; i < 5; i++) {
+      buffer.write(alphabet[hash % alphabet.length]);
+      hash ~/= alphabet.length;
+      if (hash == 0) {
+        hash = 37 * (i + 2);
+      }
+    }
+    return buffer.toString();
+  }
+
+  /// Stored code or one derived from the id for legacy/seeded rows.
+  String get effectiveCode => missionCode.isEmpty ? codeFor(id) : missionCode;
+
+  /// Caption to post, including the mission code marker.
+  String get captionWithCode => '$caption\n\n#${effectiveCode.replaceAll('-', '')}';
 
   /// When the publisher posted the status.
   final DateTime? postedAt;
@@ -359,6 +412,9 @@ class Mission {
     String? proofImagePath,
     double? earnedAmount,
     String? rejectionReason,
+    List<String>? proofFlags,
+    int? riskScore,
+    String? publisherId,
   }) {
     return Mission(
       id: id,
@@ -372,12 +428,16 @@ class Mission {
       ratePerView: ratePerView,
       durationHours: durationHours,
       status: status ?? this.status,
+      missionCode: missionCode,
+      publisherId: publisherId ?? this.publisherId,
       postedAt: postedAt ?? this.postedAt,
       proofViews: proofViews ?? this.proofViews,
       proofSubmittedAt: proofSubmittedAt ?? this.proofSubmittedAt,
       proofImagePath: proofImagePath ?? this.proofImagePath,
       earnedAmount: earnedAmount ?? this.earnedAmount,
       rejectionReason: rejectionReason ?? this.rejectionReason,
+      proofFlags: proofFlags ?? this.proofFlags,
+      riskScore: riskScore ?? this.riskScore,
     );
   }
 }
